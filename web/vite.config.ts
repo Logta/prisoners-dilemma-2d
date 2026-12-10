@@ -7,6 +7,15 @@ import { copyFileSync } from 'fs';
 
 import pkg from './package.json' with { type: 'json' };
 
+const coverage = {
+  provider: 'custom' as const,
+  customProviderModule: '@logta/vitest-coverage-c2mcc',
+  include: ['src/**/*.{ts,tsx}'],
+  exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.spec.{ts,tsx}', 'src/test/**', 'src/assets/pkg/**', 'src/**/*.d.ts'],
+  reporter: ['text', 'json', 'html'],
+  c2mcc: { c0c1: true },
+};
+
 // 本番ビルドにだけ埋め込む Content Security Policy。
 // GitHub Pages ではレスポンスヘッダを設定できないため meta タグで指定する。
 // - script-src: バンドル済みスクリプトのみ。wasm-bindgen の WebAssembly.instantiateStreaming に 'wasm-unsafe-eval' が必要
@@ -129,5 +138,6 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    coverage,
   },
 });
