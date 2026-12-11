@@ -104,6 +104,11 @@ jobs:
         with:
           bun-version: "1.4.4"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.13.0'
+
       - name: Cache node_modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -122,7 +127,7 @@ jobs:
         run: cd web && bun run biome:check
 
       - name: Run tests
-        run: cd web && bun run test:run
+        run: cd web && bun run test:coverage
 
   # 統合ビルドジョブ
   build:
