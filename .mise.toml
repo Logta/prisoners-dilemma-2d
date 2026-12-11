@@ -7,7 +7,7 @@ experimental = true
 minimum_release_age = "3d"
 
 [tools]
-node = "26.13.0"
+node = "26.15.0"
 rust = "1.99.1"
 bun = "1.4.4"
 
@@ -85,14 +85,41 @@ description = "🔄 WASM監視"
 run = "cd wasm && cargo watch -s 'wasm-pack build --target web --out-dir pkg && mkdir -p ../web/src/assets/pkg && cp -r pkg/* ../web/src/assets/pkg/'"
 
 # =============================================================================
+# 🧬 MUTATION TESTING - 重いので CI では回さず、手動で実行する
+# =============================================================================
+
+[tasks."mutants:rust"]
+description = "🧬 Rust の mutation testing（cargo-mutants。対象は wasm/.cargo/mutants.toml）"
+run = "cd wasm && mise x cargo:cargo-mutants@27.1.0 -- cargo mutants"
+
+[tasks."mutants:web"]
+description = "🧬 Web の mutation testing（Stryker。対象は web/stryker.config.json）"
+run = "cd web && bun run test:mutation"
+
+[tasks.mutants]
+description = "🧬 mutation testing（Rust + Web）"
+depends = ["mutants:rust", "mutants:web"]
+
+# =============================================================================
+# 🔒 DEPENDENCY AUDIT - 手動。advisory DB はネットワーク必須。CI / full-check には含めない
+# cargo-audit は cargo-mutants と同じく mise の cargo backend でピンする。
+# backend の既定は cargo install --locked。非ゼロ終了は指摘（または DB 取得失敗）。
+# プロジェクトの RUST_LOG=debug が reqwest のログで報告を埋めるので、実行時だけ off にする。
+# =============================================================================
+
+[tasks.audit]
+description = "🔒 wasm/Cargo.lock の RustSec advisory 確認（cargo-audit 0.23.0。手動。ネットワーク必須）"
+run = "cd wasm && mise x cargo:cargo-audit@0.23.0 -- env RUST_LOG=off cargo audit"
+
+# =============================================================================
 # 🛠️ SETUP COMMANDS - セットアップ
 # =============================================================================
 
 [tasks.setup]
 description = "🛠️ 初期セットアップ"
 run = [
-  "cargo install wasm-pack",
-  "cargo install cargo-watch",
+  "cargo install wasm-pack --version 0.15.0 --locked",
+  "cargo install cargo-watch --locked",
   "cd web && bun install"
 ]
 
