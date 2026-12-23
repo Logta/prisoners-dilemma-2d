@@ -14,12 +14,11 @@ interface SimulationConfig {
   torusField?: boolean;
 }
 
-// wasm-bindgenのpanicメッセージには 'index out of bounds' や 'RuntimeError' が含まれる。
+// wasmの異常停止（trap）は WebAssembly.RuntimeError として投げられる。Rustのpanicも
+// wasm上では `unreachable` のtrapになり、messageは 'unreachable' だけなので型で判定する。
 // この種のエラーはWASM側の内部状態が壊れている可能性が高く、続行せずインスタンスごと
 // 作り直す（recreateSimulation）べき「重大なエラー」として扱う。
-const isCriticalWasmError = (err: unknown): boolean =>
-  err instanceof Error &&
-  (err.message.includes('index out of bounds') || err.message.includes('RuntimeError'));
+const isCriticalWasmError = (err: unknown): boolean => err instanceof WebAssembly.RuntimeError;
 
 const getErrorMessage = (err: unknown, fallback: string): string =>
   err instanceof Error ? err.message : fallback;
