@@ -17,11 +17,14 @@ export interface SimulationInstanceConfig {
 }
 
 export const applyConfig = (simulation: WasmSimulation, config: SimulationInstanceConfig): void => {
-  if (config.strategyComplexityPenalty) {
-    simulation.set_strategy_complexity_penalty(true);
-    if (config.strategyComplexityPenaltyRate !== undefined) {
-      simulation.set_strategy_complexity_penalty_rate(config.strategyComplexityPenaltyRate);
-    }
+  if (config.strategyComplexityPenalty !== undefined) {
+    simulation.set_strategy_complexity_penalty(config.strategyComplexityPenalty);
+  }
+
+  // 無効のときも率を渡しておく。渡さないとwasm側は既定値のままになり、
+  // 後から有効フラグだけを切り替えたときに画面の表示とずれる。
+  if (config.strategyComplexityPenaltyRate !== undefined) {
+    simulation.set_strategy_complexity_penalty_rate(config.strategyComplexityPenaltyRate);
   }
 
   if (config.torusField !== undefined) {

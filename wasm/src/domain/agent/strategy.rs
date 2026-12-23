@@ -10,14 +10,24 @@ pub enum StrategyType {
 }
 
 impl StrategyType {
+    /// 全バリアントの一覧。バリアントを追加・削除した場合はここも更新すること。
+    pub const ALL: [StrategyType; 4] = [
+        StrategyType::AllCooperate,
+        StrategyType::AllDefect,
+        StrategyType::TitForTat,
+        StrategyType::Pavlov,
+    ];
+
     pub fn random() -> Self {
         let mut rng = rand::rng();
-        match rng.random_range(0..4) {
-            0 => StrategyType::AllCooperate,
-            1 => StrategyType::AllDefect,
-            2 => StrategyType::TitForTat,
-            _ => StrategyType::Pavlov,
-        }
+        Self::ALL[rng.random_range(0..Self::ALL.len())]
+    }
+
+    /// 自分以外の戦略から一様に選ぶ。
+    pub fn random_other(&self) -> Self {
+        let mut rng = rand::rng();
+        let others: Vec<Self> = Self::ALL.into_iter().filter(|s| s != self).collect();
+        others[rng.random_range(0..others.len())]
     }
 
     pub fn decide_action(
@@ -170,5 +180,15 @@ mod tests {
         let seen: std::collections::HashSet<StrategyType> =
             (0..1000).map(|_| StrategyType::random()).collect();
         assert_eq!(seen.len(), 4, "1000 回で全 4 戦略が出るはず: {seen:?}");
+    }
+
+    #[test]
+    fn test_strategy_type_random_other_never_returns_self() {
+        for current in StrategyType::ALL {
+            let seen: std::collections::HashSet<StrategyType> =
+                (0..1000).map(|_| current.random_other()).collect();
+            assert!(!seen.contains(&current), "{current:?} が選ばれた");
+            assert_eq!(seen.len(), 3, "残り 3 戦略がすべて出るはず: {seen:?}");
+        }
     }
 }
