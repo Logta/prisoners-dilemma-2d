@@ -1,0 +1,26 @@
+// 本物の WebAssembly.RuntimeError を起こすための最小の wasm モジュール。
+// `new Error('RuntimeError: ...')` のような手書きの偽物では、実際の異常停止
+// （name が 'RuntimeError'、message が 'unreachable' など）と形が異なり、
+// 判定の誤りを見逃してしまう。
+//
+// (module
+//   (memory 0)
+//   (func (export "u") unreachable)
+//   (func (export "m") (drop (i32.load (i32.const 0)))))
+const TRAP_MODULE = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x03,
+  0x02, 0x00, 0x00, 0x05, 0x03, 0x01, 0x00, 0x00, 0x07, 0x09, 0x02, 0x01, 0x75, 0x00, 0x00, 0x01,
+  0x6d, 0x00, 0x01, 0x0a, 0x0e, 0x02, 0x03, 0x00, 0x00, 0x0b, 0x08, 0x00, 0x41, 0x00, 0x28, 0x02,
+  0x00, 0x1a, 0x0b,
+]);
+
+const { u, m } = new WebAssembly.Instance(new WebAssembly.Module(TRAP_MODULE)).exports as Record<
+  'u' | 'm',
+  () => never
+>;
+
+/** Rust の panic と同じ `unreachable` による異常停止を起こす。 */
+export const trapUnreachable = (): never => u();
+
+/** 線形メモリの範囲外アクセスによる異常停止を起こす。 */
+export const trapMemoryOutOfBounds = (): never => m();
