@@ -13,8 +13,20 @@ on:
 permissions:
   contents: read
 
+# 同じグループで待てる実行は1つだけで、後から来た実行が待機中の実行を取り消す。
+# 何もデプロイしない実行がデプロイ待ちを取り消さないよう、別のグループに分ける。
+# 条件は build job の if と揃えること。
 concurrency:
-  group: "pages"
+  group: >-
+    ${{ (
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'master'
+      )
+    ) && 'pages' || format('pages-skip-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
