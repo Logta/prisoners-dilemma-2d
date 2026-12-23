@@ -29,6 +29,13 @@ impl MovementStrategy {
         Self::ALL[rng.random_range(0..Self::ALL.len())]
     }
 
+    /// 自分以外の移動戦略から一様に選ぶ。
+    pub fn random_other(&self) -> Self {
+        let mut rng = rand::rng();
+        let others: Vec<Self> = Self::ALL.into_iter().filter(|s| s != self).collect();
+        others[rng.random_range(0..others.len())]
+    }
+
     pub fn default_mobility(&self) -> f64 {
         match self {
             MovementStrategy::Explorer => 0.8,    // 高い基本移動性
@@ -117,6 +124,16 @@ mod tests {
                 1,
                 "{variant} が ALL にちょうど1回含まれるはず"
             );
+        }
+    }
+
+    #[test]
+    fn test_movement_strategy_random_other_never_returns_self() {
+        for current in MovementStrategy::ALL {
+            let seen: std::collections::HashSet<MovementStrategy> =
+                (0..1000).map(|_| current.random_other()).collect();
+            assert!(!seen.contains(&current), "{current:?} が選ばれた");
+            assert_eq!(seen.len(), 5, "残り 5 戦略がすべて出るはず: {seen:?}");
         }
     }
 }
