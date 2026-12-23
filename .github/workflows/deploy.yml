@@ -1,26 +1,57 @@
 name: Deploy to GitHub Pages
 
+# CI が成功したコミットだけを公開する。push で直接起動すると、テストや lint が
+# 失敗していてもビルドさえ通れば公開されてしまう。
 on:
-  push:
+  workflow_run: # zizmor: ignore[dangerous-triggers] 自リポジトリの master への push 由来のみ build job の if で許可
+    workflows: ["CI"]
+    types:
+      - completed
     branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 同じグループで待てる実行は1つだけで、後から来た実行が待機中の実行を取り消す。
+# 何もデプロイしない実行がデプロイ待ちを取り消さないよう、別のグループに分ける。
+# 条件は build job の if と揃えること。
 concurrency:
-  group: "pages"
+  group: >-
+    ${{ (
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'master'
+      )
+    ) && 'pages' || format('pages-skip-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   build:
     permissions:
       contents: read
+    # workflow_run は fork からの PR でも発火し、head_branch はフォーク側のブランチ名
+    # （fork の "master" も一致する）になるため、自リポジトリへの push 由来に限定する。
+    # 手動実行（workflow_dispatch）は workflow_run の情報を持たないため、別に許可する。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'master'
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # workflow_run の既定の ref は master の最新なので、CI が通ったコミットを明示する。
+          # 手動実行では空になり、既定（実行したブランチの最新）が使われる。
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
       - name: Setup mise
@@ -33,7 +64,7 @@ jobs:
         run: mise run setup
 
       - name: Setup cargo bin path
-        run: |
+        run: | # zizmor: ignore[github-env] 書き込むのは固定のパスだけで、外部の入力を含まない
           source $HOME/.cargo/env
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 

@@ -1,6 +1,6 @@
 use super::{Action, MovementStrategy, Position, StrategyType};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,7 +204,7 @@ impl Agent {
             // 5%の確率で突然変異
             // 戦略の突然変異
             if rng.random_bool(0.5) {
-                self.strategy = StrategyType::random();
+                self.strategy = self.strategy.random_other();
             }
 
             // 移動性向の突然変異
@@ -214,16 +214,24 @@ impl Agent {
             // 移動戦略の突然変異
             if rng.random_bool(0.3) {
                 // 30%の確率で移動戦略も変異
-                self.movement_strategy = MovementStrategy::random();
+                self.movement_strategy = self.movement_strategy.random_other();
             }
         }
     }
 }
 
+/// エージェントの対戦履歴。
+///
+/// 協力率・直近の成績に使う「全相手を通した直近の対戦」と、TitForTat / Pavlov が使う
+/// 「相手ごとの前回の対戦」は寿命が違うため、別々に持つ。同じ入れ物にすると、別の相手と
+/// 対戦を重ねただけで前の相手の手を忘れてしまう。
+///
+/// 相手ごとの記録は、世代交代やリセットでエージェントごと作り直されるときに破棄される。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameHistory {
-    games: VecDeque<GameRecord>,
-    max_history: usize,
+    recent_games: VecDeque<GameRecord>,
+    max_recent_games: usize,
+    last_games: HashMap<Uuid, GameRecord>,
 }
 
 impl Default for GameHistory {
@@ -235,8 +243,9 @@ impl Default for GameHistory {
 impl GameHistory {
     pub fn new() -> Self {
         Self {
-            games: VecDeque::new(),
-            max_history: 10,
+            recent_games: VecDeque::new(),
+            max_recent_games: 10,
+            last_games: HashMap::new(),
         }
     }
 
@@ -247,69 +256,63 @@ impl GameHistory {
         opponent_action: Action,
         payoff: i32,
     ) {
-        if self.games.len() >= self.max_history {
-            self.games.pop_front();
-        }
-
-        self.games.push_back(GameRecord {
-            opponent_id,
+        let record = GameRecord {
             my_action,
             opponent_action,
             payoff,
-        });
+        };
+
+        if self.recent_games.len() >= self.max_recent_games {
+            self.recent_games.pop_front();
+        }
+        self.recent_games.push_back(record);
+        self.last_games.insert(opponent_id, record);
     }
 
     pub fn get_last_opponent_action(&self, opponent_id: &Uuid) -> Option<Action> {
-        self.games
-            .iter()
-            .rev()
-            .find(|game| &game.opponent_id == opponent_id)
+        self.last_games
+            .get(opponent_id)
             .map(|game| game.opponent_action)
     }
 
     pub fn get_last_my_action(&self, opponent_id: &Uuid) -> Option<Action> {
-        self.games
-            .iter()
-            .rev()
-            .find(|game| &game.opponent_id == opponent_id)
-            .map(|game| game.my_action)
+        self.last_games.get(opponent_id).map(|game| game.my_action)
     }
 
     pub fn get_last_payoff(&self, opponent_id: &Uuid) -> Option<i32> {
-        self.games
-            .iter()
-            .rev()
-            .find(|game| &game.opponent_id == opponent_id)
-            .map(|game| game.payoff)
+        self.last_games.get(opponent_id).map(|game| game.payoff)
     }
 
     pub fn cooperation_rate(&self) -> f64 {
-        if self.games.is_empty() {
+        if self.recent_games.is_empty() {
             0.5 // デフォルト値
         } else {
             let cooperations = self
-                .games
+                .recent_games
                 .iter()
                 .filter(|game| game.my_action == Action::Cooperate)
                 .count();
-            cooperations as f64 / self.games.len() as f64
+            cooperations as f64 / self.recent_games.len() as f64
         }
     }
 
     pub fn recent_performance(&self) -> f64 {
-        if self.games.is_empty() {
+        if self.recent_games.is_empty() {
             0.0
         } else {
-            let average_payoff = self.games.iter().map(|game| game.payoff).sum::<i32>() as f64
-                / self.games.len() as f64;
+            let average_payoff = self
+                .recent_games
+                .iter()
+                .map(|game| game.payoff)
+                .sum::<i32>() as f64
+                / self.recent_games.len() as f64;
             average_payoff - 2.0 // 期待値（2.0）からの偏差
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct GameRecord {
-    opponent_id: Uuid,
     my_action: Action,
     opponent_action: Action,
     payoff: i32,
@@ -446,6 +449,48 @@ mod tests {
     }
 
     #[test]
+    fn last_game_is_remembered_after_many_games_with_others() {
+        let (alice, stranger) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut history = GameHistory::new();
+        history.add_game(alice, Action::Cooperate, Action::Defect, 0);
+        for _ in 0..50 {
+            history.add_game(Uuid::new_v4(), Action::Defect, Action::Cooperate, 5);
+        }
+
+        assert_eq!(
+            history.get_last_opponent_action(&alice),
+            Some(Action::Defect)
+        );
+        assert_eq!(history.get_last_my_action(&alice), Some(Action::Cooperate));
+        assert_eq!(history.get_last_payoff(&alice), Some(0));
+        assert_eq!(history.get_last_opponent_action(&stranger), None);
+        // 相手ごとの記憶は、直近10戦だけで決まる協力率・成績には影響しない
+        assert_close(history.cooperation_rate(), 0.0);
+        assert_close(history.recent_performance(), 3.0);
+    }
+
+    #[test]
+    fn tit_for_tat_and_pavlov_retaliate_after_10_games_with_others() {
+        for strategy in [StrategyType::TitForTat, StrategyType::Pavlov] {
+            let defector = Uuid::new_v4();
+            let mut a = agent(strategy, 0.5, MovementStrategy::Settler);
+            assert_eq!(a.decide_action(&defector), Action::Cooperate);
+            a.add_game_result(defector, Action::Cooperate, Action::Defect, 0);
+            assert_eq!(a.decide_action(&defector), Action::Defect);
+
+            for _ in 0..10 {
+                a.add_game_result(Uuid::new_v4(), Action::Cooperate, Action::Cooperate, 3);
+            }
+
+            assert_eq!(
+                a.decide_action(&defector),
+                Action::Defect,
+                "{strategy:?} は間に10戦はさんでも裏切りを忘れないはず"
+            );
+        }
+    }
+
+    #[test]
     fn cooperation_rate_is_ratio_of_own_cooperations() {
         assert_close(GameHistory::new().cooperation_rate(), 0.5);
         assert_close(agent_with_cooperation(3, 1).cooperation_rate(), 0.75);
@@ -577,6 +622,30 @@ mod tests {
             assert_eq!(child.position, Position::new(1, 2));
             assert_eq!(child.score, 0);
         }
+    }
+
+    /// 変異が起きたかどうかは移動性の変化で判別できる（変異時は移動性が必ず動く）。
+    /// 変異のうち戦略が変わる割合は 50%、移動戦略が変わる割合は 30%。同じ値を引き直す
+    /// 実装だと 37.5% と 25% に下がる。
+    #[test]
+    fn mutate_changes_strategies_at_the_documented_rates() {
+        let original = agent(StrategyType::TitForTat, 0.5, MovementStrategy::Adaptive);
+        let (mut mutated, mut strategy, mut movement) = (0, 0, 0);
+        for _ in 0..400_000 {
+            let mut a = original.clone();
+            a.mutate();
+            if a.mobility == original.mobility {
+                continue;
+            }
+            mutated += 1;
+            strategy += usize::from(a.strategy != original.strategy);
+            movement += usize::from(a.movement_strategy != original.movement_strategy);
+        }
+
+        // 約2万回の変異に対する標準偏差は 0.4% 未満。±2.5% は 6σ 以上の余裕がある
+        let rate = |count: usize| count as f64 / mutated as f64;
+        assert!((rate(strategy) - 0.5).abs() < 0.025, "{}", rate(strategy));
+        assert!((rate(movement) - 0.3).abs() < 0.025, "{}", rate(movement));
     }
 
     #[test]

@@ -23,9 +23,11 @@ src/
 │   └── StatisticsPanel.tsx  # 統計表示
 ├── hooks/               # カスタムフック
 │   ├── useWasm.ts       # WASM モジュール管理
+│   ├── useSimulationInstance.ts # WASM インスタンスの生成・解放
 │   └── useSimulation.ts # シミュレーション状態管理
 ├── lib/                 # ユーティリティ
-│   └── canvas.ts        # Canvas 描画エンジン
+│   ├── canvas.ts        # Canvas 描画エンジン
+│   └── wasmConversion.ts # WASM オブジェクトの変換
 ├── types/               # 型定義
 │   └── wasm.ts          # WASM インターフェース型
 └── assets/pkg/          # WASM ファイル（ビルド時コピー）
@@ -46,8 +48,10 @@ Canvas を使用した高速なグリッド可視化
 シミュレーション操作用UI
 
 **機能**
-- 開始/停止/リセット/ステップ実行
+- 初期配置/開始/停止/リセット/ステップ実行
 - 速度調整スライダー（50ms〜2000ms）
+- エージェント数（10〜1000体）
+- 戦略複雑度ペナルティ、トーラスフィールドモード
 - 状態表示
 
 ### StatisticsPanel
@@ -81,19 +85,22 @@ const {
   pause,
   reset,
   step,
+  initializeSimulation,
+  isInitialized,
+  setStrategyComplexityPenalty,
+  setStrategyComplexityPenaltyRate,
+  setTorusField,
 } = useSimulation(config);
 ```
 
 ## Canvas 描画
 
 ### SimulationCanvas クラス
-効率的なグリッド描画を担当
+グリッド描画を担当
 
-**最適化**
-- セル単位の描画
+- セル単位の描画（更新のたびに全体を描き直す）
 - 戦略色 + 協力率ブレンド
-- 描画領域の最適化
-- 高DPI対応
+- `devicePixelRatio` による高解像度描画には未対応
 
 ## 開発
 
@@ -103,8 +110,8 @@ const {
 # 依存関係インストール
 bun install
 
-# WASM ファイルコピー
-bun run copy-wasm
+# WASM のビルドとコピー
+mise run copy
 
 # 開発サーバー
 bun run dev
@@ -159,7 +166,8 @@ WASM エラーを適切にキャッチして表示
 try {
   const stats = simulation.step();
 } catch (error) {
-  setError(error.message);
+  // 入力の誤りは文字列、異常停止は WebAssembly.RuntimeError で投げられる
+  setError(error instanceof Error ? error.message : String(error));
 }
 ```
 
@@ -179,13 +187,14 @@ useEffect(() => {
 ## パフォーマンス
 
 ### 最適化されている項目
-- **Canvas 描画**: requestAnimationFrame 使用
+- **Canvas 描画**: エージェントの状態が変わったときだけ描画
+- **自動実行**: `setInterval` で設定した間隔（50ms〜2000ms）ごとに1ステップ進める
 - **状態更新**: React の最適化機能活用
 - **WASM 呼び出し**: 最小限のデータ転送
 - **メモリ**: 適切なクリーンアップ
 
 ### パフォーマンス指標
-- **1000エージェント**: 60fps で安定描画
+- **1000エージェント**: 最短の間隔（50ms）で自動実行できる
 - **メモリ使用量**: 約10-15MB
 - **初期読み込み**: 約1-2秒
 
@@ -195,8 +204,8 @@ useEffect(() => {
 
 **WASM読み込みエラー**
 ```bash
-# WASMファイルを再コピー
-bun run copy-wasm
+# WASMファイルをビルドし直してコピー
+mise run copy
 ```
 
 **型エラー**
