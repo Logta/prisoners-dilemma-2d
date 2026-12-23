@@ -4,7 +4,7 @@
 
 ## 概要
 
-このWASMモジュールは、100×100グリッド上での囚人のジレンマシミュレーションのコア機能を提供します。Clean Architectureに基づいて設計されており、JavaScript/TypeScriptから型安全に利用できるAPIを提供しています。
+このWASMモジュールは、二次元グリッド上での囚人のジレンマシミュレーションのコア機能を提供します（グリッドの大きさは作成時に指定します。Webアプリは100×100を使います）。Clean Architectureに基づいて設計されており、JavaScript/TypeScriptから型安全に利用できるAPIを提供しています。
 
 ## セットアップ
 
@@ -43,9 +43,11 @@ set_panic_hook();
 const simulation = new WasmSimulation(
   100,   // グリッド幅
   100,   // グリッド高さ
-  1000   // エージェント数
+  1000   // エージェント数（グリッドのマス数以下）
 );
 ```
+
+エージェント数がマス数を超えると例外を投げます（[エラーハンドリング](#エラーハンドリング)を参照）。
 
 #### メソッド
 
@@ -100,7 +102,7 @@ const generation = simulation.get_generation();
 ```
 
 ##### get_turn(): number
-現在の世代内のターン数を取得します（0-99）。
+現在の世代内のターン数を取得します（0-99）。100ターン目のステップで世代が進み、0に戻ります。
 
 ```javascript
 const turn = simulation.get_turn();
@@ -113,6 +115,29 @@ const turn = simulation.get_turn();
 simulation.reset(500); // 500エージェントでリセット
 ```
 
+世代とターンは0に戻ります。下記の `set_*` で変えた設定はそのまま残ります。エージェント数がマス数を超えると例外を投げ、このときシミュレーションはエージェントが0体の状態になります。
+
+##### set_strategy_complexity_penalty(enabled: boolean): void
+戦略複雑度ペナルティの有効・無効を切り替えます（既定は無効）。有効にすると、世代交代の親選択で TitForTat と Pavlov の重みを下げます。
+
+```javascript
+simulation.set_strategy_complexity_penalty(true);
+```
+
+##### set_strategy_complexity_penalty_rate(rate: number): void
+ペナルティ率を設定します（既定は0.15）。0.0〜1.0の範囲に丸められます。ペナルティが無効の間も設定でき、有効にしたときに使われます。
+
+```javascript
+simulation.set_strategy_complexity_penalty_rate(0.3); // 重みを30%下げる
+```
+
+##### set_torus_field(enabled: boolean): void
+トーラスフィールドモードの有効・無効を切り替えます（既定は無効）。有効にすると、グリッドの端が反対側とつながり、対戦と移動が端を越えます。
+
+```javascript
+simulation.set_torus_field(true);
+```
+
 ##### free(): void
 WASMオブジェクトのメモリを解放します。
 
@@ -120,7 +145,20 @@ WASMオブジェクトのメモリを解放します。
 simulation.free();
 ```
 
+## モジュール関数
+
+| 関数 | 説明 |
+| --- | --- |
+| `set_panic_hook(): void` | Rustのpanicの内容を `console.error` に出すようにします |
+| `movement_strategy_name(strategy_id: number): string` | 移動戦略の番号（0-5）を英語名に変換します。範囲外は `"Unknown"` |
+| `movement_strategy_to_string(strategy: WasmMovementStrategy): string` | `WasmMovementStrategy` を英語名に変換します |
+| `movement_strategy_random(): WasmMovementStrategy` | 移動戦略を1つランダムに返します |
+| `movement_strategy_variant_count(): number` | 移動戦略の種類数（6）を返します |
+| `greet(name: string): void` | 動作確認用。`console.log` に挨拶を出します |
+
 ## データ型
+
+`WasmAgent` と `WasmStatistics` もWASM側のオブジェクトで、それぞれ `free()` を持ちます。
 
 ### WasmAgent
 
@@ -129,9 +167,10 @@ simulation.free();
 ```typescript
 interface WasmAgent {
   readonly id: string;           // エージェントのUUID
-  readonly x: number;            // X座標 (0-99)
-  readonly y: number;            // Y座標 (0-99)
+  readonly x: number;            // X座標 (0〜グリッド幅-1)
+  readonly y: number;            // Y座標 (0〜グリッド高さ-1)
   readonly strategy: number;     // 戦略タイプ (0-3)
+  readonly movement_strategy: number; // 移動戦略 (0-5)
   readonly mobility: number;     // 移動性 (0.0-1.0)
   readonly score: number;        // 累積スコア
   readonly cooperation_rate: number; // 協力率 (0.0-1.0)
@@ -143,6 +182,16 @@ interface WasmAgent {
 - `1`: AllDefect（常に裏切り）
 - `2`: TitForTat（しっぺ返し）
 - `3`: Pavlov（パブロフ戦略）
+
+#### 移動戦略
+`WasmMovementStrategy` 列挙型の値と同じ番号です。
+
+- `0`: Explorer（探検者）
+- `1`: Settler（定住者）
+- `2`: Adaptive（適応者）
+- `3`: Opportunist（機会主義者）
+- `4`: Social（社交的）
+- `5`: Antisocial（非社交的）
 
 ### WasmStatistics
 
@@ -156,6 +205,12 @@ interface WasmStatistics {
   readonly all_defect_count: number;       // 常裏切戦略の個体数
   readonly tit_for_tat_count: number;      // しっぺ返し戦略の個体数
   readonly pavlov_count: number;           // パブロフ戦略の個体数
+  readonly explorer_count: number;          // 探検者の個体数
+  readonly settler_count: number;           // 定住者の個体数
+  readonly adaptive_count: number;          // 適応者の個体数
+  readonly opportunist_count: number;       // 機会主義者の個体数
+  readonly social_count: number;            // 社交的の個体数
+  readonly antisocial_count: number;        // 非社交的の個体数
   readonly average_cooperation_rate: number; // 平均協力率
   readonly average_mobility: number;       // 平均移動性
   readonly average_score: number;          // 平均スコア
@@ -214,7 +269,9 @@ export function SimulationComponent() {
     start,
     pause,
     reset,
-    step
+    step,
+    initializeSimulation,
+    isInitialized
   } = useSimulation({
     gridWidth: 100,
     gridHeight: 100,
@@ -231,9 +288,10 @@ export function SimulationComponent() {
       
       {/* 制御ボタン */}
       <div>
-        <button onClick={start} disabled={isRunning}>Start</button>
+        <button onClick={initializeSimulation} disabled={isRunning}>Initialize</button>
+        <button onClick={start} disabled={!isInitialized || isRunning}>Start</button>
         <button onClick={pause} disabled={!isRunning}>Pause</button>
-        <button onClick={step} disabled={isRunning}>Step</button>
+        <button onClick={step} disabled={!isInitialized || isRunning}>Step</button>
         <button onClick={() => reset()}>Reset</button>
       </div>
 
@@ -294,19 +352,25 @@ export const useWasm = () => {
 
 ## エラーハンドリング
 
-WASMの関数は、エラーが発生した場合にJavaScript例外をスローします。
+WASMの関数は、エラーが発生した場合にJavaScript例外をスローします。投げられる値は2種類あります。
+
+- **入力の誤り**（コンストラクタと `reset`）: `Error` ではなく**文字列**です。`error.message` は使えません
+- **異常停止**（Rustのpanicなど）: `WebAssembly.RuntimeError` です。`message` は `"unreachable"` などになります。内部状態が壊れている可能性があるため、インスタンスを作り直してください
 
 ```javascript
 try {
   const simulation = new WasmSimulation(100, 100, 20000); // エージェント数過多
 } catch (error) {
   console.error('Simulation creation error:', error);
-  // "Agent count exceeds grid capacity" など
+  // "Too many agents for grid size"
 }
 
 try {
   const stats = simulation.step();
 } catch (error) {
+  if (error instanceof WebAssembly.RuntimeError) {
+    // 異常停止。インスタンスを作り直す
+  }
   console.error('Simulation step error:', error);
 }
 ```
@@ -436,4 +500,4 @@ useEffect(() => {
 - [wasm-bindgen ドキュメント](https://rustwasm.github.io/docs/wasm-bindgen/)
 - [wasm-pack ドキュメント](https://rustwasm.github.io/docs/wasm-pack/)
 - [WebAssembly MDN](https://developer.mozilla.org/en-US/docs/WebAssembly)
-- [プロジェクトリポジトリ](https://github.com/your-username/2D-Prisoners-Dilemma)
+- [プロジェクトリポジトリ](https://github.com/Logta/prisoners-dilemma-2d)
