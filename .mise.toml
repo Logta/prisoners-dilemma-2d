@@ -118,7 +118,7 @@ run = "cd wasm && mise x cargo:cargo-audit@0.23.0 -- env RUST_LOG=off cargo audi
 [tasks.setup]
 description = "🛠️ 初期セットアップ"
 run = [
-  "cargo install wasm-pack --version 0.15.0 --locked",
+  "cargo install wasm-pack --version 0.15.1 --locked",
   "cargo install cargo-watch --locked",
   "cd web && bun install"
 ]

@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { trapMemoryOutOfBounds, trapUnreachable } from '../test/wasmTrap';
 import { useSimulation } from './useSimulation';
 
 type MockWasmAgent = {
@@ -24,7 +25,7 @@ class MockWasmSimulation {
   freed = false;
   torusField = false;
   penaltyEnabled = false;
-  penaltyRate = 0;
+  penaltyRate = 0.15; // wasm側の既定値（SimulationConfig::default）と同じ
 
   constructor(width: number, height: number, agentCount: number) {
     this.width = width;
@@ -154,7 +155,7 @@ const baseConfig = {
 };
 
 // wasmロード完了まで待ち、フックを利用可能な状態にするヘルパー
-const renderReadySimulation = async (config = baseConfig) => {
+const renderReadySimulation = async (config: Parameters<typeof useSimulation>[0] = baseConfig) => {
   const view = renderHook((props) => useSimulation(props), { initialProps: config });
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   return view;
@@ -297,6 +298,72 @@ describe('useSimulation', () => {
     });
   });
 
+  describe('ペナルティ設定の同期', () => {
+    const penaltyOf = (simulation: unknown) => {
+      const { penaltyEnabled, penaltyRate } = simulation as MockWasmSimulation;
+      return { penaltyEnabled, penaltyRate };
+    };
+
+    it('無効のまま初期配置してから有効に戻しても、画面で選んだ率で計算する', async () => {
+      const offConfig = {
+        ...baseConfig,
+        strategyComplexityPenalty: false,
+        strategyComplexityPenaltyRate: 0.5,
+      };
+      const onConfig = { ...offConfig, strategyComplexityPenalty: true };
+      const { result, rerender } = await renderReadySimulation(onConfig);
+      act(() => {
+        result.current.initializeSimulation();
+      });
+      expect(penaltyOf(result.current.simulation)).toEqual({
+        penaltyEnabled: true,
+        penaltyRate: 0.5,
+      });
+
+      // OFFにして「初期配置」
+      act(() => {
+        result.current.setStrategyComplexityPenalty(false);
+      });
+      rerender(offConfig);
+      act(() => {
+        result.current.initializeSimulation();
+      });
+      expect(penaltyOf(result.current.simulation)).toEqual({
+        penaltyEnabled: false,
+        penaltyRate: 0.5,
+      });
+
+      // もう一度ON（画面は有効フラグだけを送る）
+      act(() => {
+        result.current.setStrategyComplexityPenalty(true);
+      });
+      rerender(onConfig);
+      expect(penaltyOf(result.current.simulation)).toEqual({
+        penaltyEnabled: true,
+        penaltyRate: 0.5,
+      });
+    });
+
+    it('resetは無効の設定も反映する', async () => {
+      const { result } = await renderReadySimulation({
+        ...baseConfig,
+        strategyComplexityPenalty: false,
+        strategyComplexityPenaltyRate: 0.5,
+      });
+      act(() => {
+        result.current.initializeSimulation();
+      });
+      const simulation = result.current.simulation as unknown as MockWasmSimulation;
+      simulation.penaltyEnabled = true;
+
+      act(() => {
+        result.current.reset();
+      });
+
+      expect(penaltyOf(simulation)).toEqual({ penaltyEnabled: false, penaltyRate: 0.5 });
+    });
+  });
+
   describe('setter群', () => {
     it('setStrategyComplexityPenaltyRateがWASM側のメソッドを呼ぶ', async () => {
       const { result } = await renderReadySimulation();
@@ -386,36 +453,32 @@ describe('useSimulation', () => {
       expect(result.current.error).toBe('Simulation step failed');
     });
 
-    it.each(['RuntimeError: unreachable', 'index out of bounds: the len is 3'])(
-      '重大なWASMエラー（%s）ではインスタンスを作り直す',
-      async (message) => {
-        silenceConsole();
-        const { result } = await initialize();
-        const simulation = result.current.simulation as unknown as MockWasmSimulation;
-        vi.spyOn(simulation, 'step').mockImplementationOnce(() => {
-          throw new Error(message);
-        });
+    it.each([
+      ['unreachable', trapUnreachable],
+      ['memory access out of bounds', trapMemoryOutOfBounds],
+    ] as const)('wasmの異常停止（%s）ではインスタンスを作り直す', async (_name, trap) => {
+      silenceConsole();
+      const { result } = await initialize();
+      const simulation = result.current.simulation as unknown as MockWasmSimulation;
+      vi.spyOn(simulation, 'step').mockImplementationOnce(trap);
 
-        act(() => {
-          result.current.step();
-        });
+      act(() => {
+        result.current.step();
+      });
 
-        expect(simulation.freed).toBe(true);
-        await waitFor(() => expect(result.current.simulation).not.toBeNull());
-        expect(result.current.simulation).not.toBe(simulation);
-        expect(result.current.error).toBeNull();
-        expect(result.current.agents).toHaveLength(baseConfig.agentCount);
-        expect(result.current.statistics?.total_agents).toBe(baseConfig.agentCount);
-      }
-    );
+      expect(simulation.freed).toBe(true);
+      await waitFor(() => expect(result.current.simulation).not.toBeNull());
+      expect(result.current.simulation).not.toBe(simulation);
+      expect(result.current.error).toBeNull();
+      expect(result.current.agents).toHaveLength(baseConfig.agentCount);
+      expect(result.current.statistics?.total_agents).toBe(baseConfig.agentCount);
+    });
 
     it('resetで重大なWASMエラーが起きた場合もインスタンスを作り直す', async () => {
       silenceConsole();
       const { result } = await initialize();
       const simulation = result.current.simulation as unknown as MockWasmSimulation;
-      vi.spyOn(simulation, 'reset').mockImplementationOnce(() => {
-        throw new Error('RuntimeError: memory access out of bounds');
-      });
+      vi.spyOn(simulation, 'reset').mockImplementationOnce(trapMemoryOutOfBounds);
 
       act(() => {
         result.current.reset();
@@ -756,9 +819,7 @@ describe('useSimulation', () => {
         result.current.initializeSimulation();
       });
       const simulation = result.current.simulation as unknown as MockWasmSimulation;
-      vi.spyOn(simulation, 'step').mockImplementation(() => {
-        throw new Error('RuntimeError: unreachable');
-      });
+      vi.spyOn(simulation, 'step').mockImplementation(trapUnreachable);
 
       vi.useFakeTimers();
       act(() => {
@@ -791,9 +852,7 @@ describe('useSimulation', () => {
 
       for (let i = 0; i < 2; i++) {
         const current = result.current.simulation as unknown as MockWasmSimulation;
-        vi.spyOn(current, 'step').mockImplementationOnce(() => {
-          throw new Error('RuntimeError: unreachable');
-        });
+        vi.spyOn(current, 'step').mockImplementationOnce(trapUnreachable);
         act(() => {
           result.current.step();
         });
@@ -811,9 +870,7 @@ describe('useSimulation', () => {
         result.current.initializeSimulation();
       });
       const simulation = result.current.simulation as unknown as MockWasmSimulation;
-      vi.spyOn(simulation, 'step').mockImplementationOnce(() => {
-        throw new Error('RuntimeError: unreachable');
-      });
+      vi.spyOn(simulation, 'step').mockImplementationOnce(trapUnreachable);
       vi.spyOn(MockWasmSimulation.prototype, 'get_statistics').mockImplementationOnce(() => {
         throw new Error('stats failed');
       });

@@ -37,7 +37,7 @@ const createModule = () => {
 };
 
 describe('applyConfig', () => {
-  it('enables the penalty and its rate only when the penalty is on', () => {
+  it('applies the penalty flag and its rate', () => {
     const sim = createSimulationMock();
     applyConfig(sim as unknown as WasmSimulation, {
       ...baseConfig,
@@ -69,15 +69,24 @@ describe('applyConfig', () => {
     expect(sim.set_strategy_complexity_penalty_rate).toHaveBeenCalledWith(0);
   });
 
-  it('does not touch the penalty when it is off', () => {
+  it('applies the rate even while the penalty is off', () => {
+    // 率を渡さないとwasm側は既定値のままになり、後から有効にしたとき画面の表示とずれる
     const sim = createSimulationMock();
     applyConfig(sim as unknown as WasmSimulation, {
       ...baseConfig,
       strategyComplexityPenalty: false,
       strategyComplexityPenaltyRate: 0.3,
     });
+    expect(sim.set_strategy_complexity_penalty).toHaveBeenCalledWith(false);
+    expect(sim.set_strategy_complexity_penalty_rate).toHaveBeenCalledWith(0.3);
+  });
+
+  it('leaves unspecified options untouched', () => {
+    const sim = createSimulationMock();
+    applyConfig(sim as unknown as WasmSimulation, baseConfig);
     expect(sim.set_strategy_complexity_penalty).not.toHaveBeenCalled();
     expect(sim.set_strategy_complexity_penalty_rate).not.toHaveBeenCalled();
+    expect(sim.set_torus_field).not.toHaveBeenCalled();
   });
 
   it('applies the torus flag whenever it is specified, including false', () => {
